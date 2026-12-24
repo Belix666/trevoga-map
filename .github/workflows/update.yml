@@ -21,6 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - run: pip install -r requirements.txt
       - run: python update_state.py
       - name: commit
@@ -31,6 +32,7 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "update state"
             for i in 1 2 3; do
+              git rebase --abort 2>/dev/null || true
               git pull --rebase -X theirs origin main && git push && exit 0
               sleep 3
             done
