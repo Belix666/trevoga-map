@@ -15,11 +15,12 @@ h1{font-size:19px;margin:0 0 2px;padding-right:52px}
 #theme{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));right:12px;z-index:10;width:42px;height:42px;border-radius:50%;border:1px solid var(--bd);background:var(--card);color:var(--fg);font-size:20px;line-height:1;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 .leg{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .chip{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--bd);border-radius:999px;padding:4px 10px;font-size:13px}
-.dot{width:10px;height:10px;border-radius:50%}
+.dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:6px;margin-bottom:10px}
 .ctl{display:flex;gap:6px;justify-content:flex-end;margin:4px 4px 6px}
 .ctl button{border:1px solid var(--bd);background:var(--card);color:var(--fg);border-radius:8px;width:38px;height:34px;font:600 16px system-ui;cursor:pointer}
 #map{display:block;width:100%;height:auto;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+#map.grabbing{cursor:grabbing}
 .reg{fill:var(--land);stroke:var(--land-st);transition:fill .3s}
 .reg.s1{fill:var(--yel)}
 .reg.s2{fill:var(--org)}
@@ -28,7 +29,7 @@ h1{font-size:19px;margin:0 0 2px;padding-right:52px}
 @keyframes pulse{50%{opacity:.7}}
 .rec{margin:4px 0 10px}
 .rec h2{font-size:14px;margin:0 0 6px}
-.rc{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:6px 10px;margin:0 6px 6px 0;font:inherit;font-size:13px;color:var(--fg);cursor:pointer}
+.rc{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:6px 10px;margin:0 6px 6px 0;font:inherit;font-size:13px;color:var(--fg);cursor:pointer;text-align:left}
 .rc.sel{outline:2px solid var(--fg);outline-offset:1px}
 .rc small{color:var(--mut)}
 .empty{color:var(--mut);font-size:13px}
@@ -44,7 +45,7 @@ h1{font-size:19px;margin:0 0 2px;padding-right:52px}
 <div class="leg" id="leg"></div>
 <div class="card">
   <div class="ctl"><button id="zin" type="button" aria-label="Приблизить">+</button><button id="zout" type="button" aria-label="Отдалить">−</button><button id="zreset" type="button" aria-label="Вся карта">⟲</button></div>
-  <svg id="map" role="img" aria-label="Карта регионов России"></svg>
+  <svg id="map" viewBox="0 0 1000 541" role="img" aria-label="Карта регионов России"></svg>
   <div class="att">Границы: Natural Earth (public domain). Двигайте карту пальцем, масштабируйте щипком.</div>
 </div>
 <div class="rec">
@@ -57,25 +58,27 @@ const NS="http://www.w3.org/2000/svg";
 const LBL={3:"Ракетная опасность",2:"Угроза БПЛА",1:"МВШ (воздушный шар)"};
 const COL={3:"var(--red)",2:"var(--org)",1:"var(--yel)"};
 const TTL=12*60*60*1000,RECENT=15*60000;
-let GEO=null,st={},sel=null;
+let GEO=null,st={},sel=null,lastUpd=null,loadErr=false;
 let W=1000,H=541;
 let vb={x:0,y:0,w:1000,h:541};
-let paths={},boxes={};
+let paths={},boxes={},names={};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const ago=ts=>{const m=Math.max(0,Math.round((Date.now()-ts)/60000));if(m<1)return"только что";if(m<60)return m+" мин назад";const h=Math.round(m/60);if(h<24)return h+" ч назад";return Math.round(h/24)+" дн назад"};
-const live=c=>st[c]&&Date.now()-st[c].ts<TTL;
+const ago=ts=>{if(!Number.isFinite(ts))return"";const m=Math.max(0,Math.round((Date.now()-ts)/60000));if(m<1)return"только что";if(m<60)return m+" мин назад";const h=Math.floor(m/60);if(h<24)return h+" ч назад";return Math.floor(h/24)+" дн назад"};
+const live=c=>st[c]&&LBL[st[c].p]&&Date.now()-st[c].ts<TTL;
 const lvl=c=>live(c)?st[c].p:0;
-const nameOf=c=>{const f=GEO&&GEO.features.find(x=>x.properties.code===c);return f?f.properties.name:c};
+const nameOf=c=>names[c]||c;
+const getStore=k=>{try{return localStorage.getItem(k)}catch(_){return null}};
+const setStore=(k,v)=>{try{localStorage.setItem(k,v)}catch(_){}};
 
 // тема
 const themeBtn=$("theme"),themeMedia=matchMedia("(prefers-color-scheme: dark)");
-const storedTheme=localStorage.getItem("trevoga_theme");
+const storedTheme=getStore("trevoga_theme");
 if(storedTheme==="light"||storedTheme==="dark")document.documentElement.dataset.theme=storedTheme;
 const currentTheme=()=>{const t=document.documentElement.dataset.theme;return t==="light"||t==="dark"?t:(themeMedia.matches?"dark":"light")};
 function paintTheme(){const dark=currentTheme()==="dark";themeBtn.textContent=dark?"🌙":"☀️";themeBtn.title=dark?"Включить светлую тему":"Включить тёмную тему";themeBtn.setAttribute("aria-label",themeBtn.title)}
-themeBtn.onclick=()=>{const next=currentTheme()==="dark"?"light":"dark";document.documentElement.dataset.theme=next;localStorage.setItem("trevoga_theme",next);paintTheme()};
-themeMedia.addEventListener?.("change",()=>{if(!localStorage.getItem("trevoga_theme"))paintTheme()});
+themeBtn.onclick=()=>{const next=currentTheme()==="dark"?"light":"dark";document.documentElement.dataset.theme=next;setStore("trevoga_theme",next);paintTheme()};
+themeMedia.addEventListener?.("change",()=>{if(!getStore("trevoga_theme"))paintTheme()});
 paintTheme();
 
 // ---- вид карты (viewBox): пан и зум ----
@@ -88,16 +91,21 @@ function applyStroke(){
   Object.keys(paths).forEach(c=>paths[c].setAttribute("stroke-width",(sel===c?sw*3:sw).toFixed(4)));
 }
 function clampVB(){
+  if(!Number.isFinite(vb.w)||!Number.isFinite(vb.x)||!Number.isFinite(vb.y)){vb={x:0,y:0,w:W,h:H};return}
   vb.w=Math.min(W,Math.max(W/10,vb.w));
   vb.h=vb.w*H/W;
   vb.x=Math.min(W-vb.w,Math.max(0,vb.x));
   vb.y=Math.min(H-vb.h,Math.max(0,vb.y));
 }
 function fullView(){vb={x:0,y:0,w:W,h:H};clampVB();setVB()}
-function toSvg(cx,cy){const r=svg.getBoundingClientRect();return{x:vb.x+(cx-r.left)/r.width*vb.w,y:vb.y+(cy-r.top)/r.height*vb.h}}
+function toSvg(cx,cy){
+  const r=svg.getBoundingClientRect();
+  if(!r.width||!r.height)return{x:vb.x,y:vb.y};
+  return{x:vb.x+(cx-r.left)/r.width*vb.w,y:vb.y+(cy-r.top)/r.height*vb.h};
+}
 function zoomAt(f,cx,cy){
   const p=toSvg(cx,cy);
-  const nw=vb.w/f;
+  const nw=Math.min(W,Math.max(W/10,vb.w/f));
   vb.x=p.x-(p.x-vb.x)*(nw/vb.w);
   vb.y=p.y-(p.y-vb.y)*(nw/vb.w);
   vb.w=nw;vb.h=nw*H/W;
@@ -109,13 +117,15 @@ $("zout").onclick=()=>{const c=centerOfMap();zoomAt(1/1.4,c.x,c.y)};
 $("zreset").onclick=()=>fullView();
 
 svg.addEventListener("wheel",e=>{e.preventDefault();zoomAt(e.deltaY<0?1.15:1/1.15,e.clientX,e.clientY)},{passive:false});
+window.addEventListener("resize",applyStroke);
 
 const ptrs=new Map();
 let pinch=null,moved=0;
 svg.addEventListener("pointerdown",e=>{
-  svg.setPointerCapture(e.pointerId);
+  if(e.pointerType==="mouse"&&e.button!==0)return;
+  try{svg.setPointerCapture(e.pointerId)}catch(_){}
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
-  if(ptrs.size===1)moved=0;
+  if(ptrs.size===1){moved=0;svg.classList.add("grabbing")}
   if(ptrs.size>=2){
     moved=1e9;
     const [a,b]=[...ptrs.values()];
@@ -128,6 +138,7 @@ svg.addEventListener("pointermove",e=>{
   const cur={x:e.clientX,y:e.clientY};
   ptrs.set(e.pointerId,cur);
   const r=svg.getBoundingClientRect();
+  if(!r.width||!r.height)return;
   if(ptrs.size===1){
     moved+=Math.abs(cur.x-prev.x)+Math.abs(cur.y-prev.y);
     vb.x-=(cur.x-prev.x)*vb.w/r.width;
@@ -137,12 +148,14 @@ svg.addEventListener("pointermove",e=>{
     const [a,b]=[...ptrs.values()];
     const dist=Math.hypot(a.x-b.x,a.y-b.y);
     const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
-    const f=dist/pinch.dist;
-    const p=toSvg(pinch.mid.x,pinch.mid.y);
-    const nw=vb.w/f;
-    vb.x=p.x-(p.x-vb.x)*(nw/vb.w);
-    vb.y=p.y-(p.y-vb.y)*(nw/vb.w);
-    vb.w=nw;vb.h=nw*H/W;
+    if(pinch.dist>0&&dist>0){
+      const f=dist/pinch.dist;
+      const p=toSvg(pinch.mid.x,pinch.mid.y);
+      const nw=Math.min(W,Math.max(W/10,vb.w/f));
+      vb.x=p.x-(p.x-vb.x)*(nw/vb.w);
+      vb.y=p.y-(p.y-vb.y)*(nw/vb.w);
+      vb.w=nw;vb.h=nw*H/W;
+    }
     vb.x-=(mid.x-pinch.mid.x)*vb.w/r.width;
     vb.y-=(mid.y-pinch.mid.y)*vb.h/r.height;
     clampVB();setVB();
@@ -150,14 +163,20 @@ svg.addEventListener("pointermove",e=>{
   }
 });
 function endPtr(e){
-  const wasSingle=ptrs.size===1;
+  const wasSingle=ptrs.size===1&&ptrs.has(e.pointerId);
   ptrs.delete(e.pointerId);
+  if(ptrs.size===0)svg.classList.remove("grabbing");
   if(e.type==="pointerup"&&wasSingle&&moved<8){
     const el=document.elementFromPoint(e.clientX,e.clientY);
     const p=el&&el.closest?el.closest("path[data-code]"):null;
     if(p)selectRegion(p.dataset.code,false);
   }
-  if(ptrs.size<2)pinch=null;
+  if(ptrs.size>=2){
+    const [a,b]=[...ptrs.values()];
+    pinch={dist:Math.hypot(a.x-b.x,a.y-b.y),mid:{x:(a.x+b.x)/2,y:(a.y+b.y)/2}};
+  }else{
+    pinch=null;
+  }
 }
 svg.addEventListener("pointerup",endPtr);
 svg.addEventListener("pointercancel",endPtr);
@@ -165,13 +184,14 @@ svg.addEventListener("pointercancel",endPtr);
 // ---- построение карты (один раз) ----
 function buildMap(){
   svg.innerHTML="";
-  paths={};boxes={};
+  paths={};boxes={};names={};
   W=GEO.meta.width;H=GEO.meta.height;
   svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
   const base=document.createElementNS(NS,"g");
   base.setAttribute("id","base");
   GEO.features.forEach(f=>{
     const code=f.properties.code;
+    names[code]=f.properties.name;
     let d="";
     const polys=f.geometry.type==="Polygon"?[f.geometry.coordinates]:f.geometry.coordinates;
     polys.forEach(poly=>poly.forEach(r=>{d+="M"+r.map(p=>p[0]+" "+p[1]).join("L")+"Z"}));
@@ -185,7 +205,7 @@ function buildMap(){
     paths[code]=path;
   });
   svg.appendChild(base);
-  Object.keys(paths).forEach(c=>{const b=paths[c].getBBox();boxes[c]=b});
+  Object.keys(paths).forEach(c=>{boxes[c]=paths[c].getBBox()});
   fullView();
 }
 function focusRegion(code){
@@ -205,11 +225,18 @@ function selectRegion(code,focus){
 // ---- отрисовка состояния ----
 function render(){
   if(!GEO)return;
+  if(lastUpd){
+    const suffix=loadErr?" · не удалось обновить данные":"";
+    $("upd").textContent=`Данные из Telegram-каналов · обновлено ${ago(lastUpd)} · угроза снимается после отбоя, без отбоя не дольше 12 ч${suffix}`;
+  }else if(loadErr){
+    $("upd").textContent="Не удалось загрузить данные о тревогах. Повторная попытка через минуту.";
+  }
+
   Object.keys(paths).forEach(c=>{
     const a=lvl(c);
     paths[c].setAttribute("class","reg"+(a?" s"+a:"")+(sel===c?" sel":""));
   });
-  if(sel&&paths[sel]){const p=paths[sel];p.parentNode.appendChild(p)}
+  if(sel&&paths[sel]){const p=paths[sel];if(p.parentNode.lastChild!==p)p.parentNode.appendChild(p)}
   applyStroke();
   const cnt={1:0,2:0,3:0};Object.keys(st).forEach(c=>{if(live(c))cnt[st[c].p]++});
   $("leg").innerHTML=[[3,"Ракеты"],[2,"БПЛА"],[1,"МВШ"]].map(([k,n])=>
@@ -219,27 +246,35 @@ function render(){
   const now=Date.now();
   const recent=Object.keys(st).filter(c=>live(c)&&now-st[c].ts<=RECENT).sort((a,b)=>st[b].ts-st[a].ts);
   $("recent").innerHTML=recent.length?recent.map(c=>
-    `<button class="rc${sel===c?" sel":""}" type="button" data-code="${c}"><span class="dot" style="background:${COL[st[c].p]}"></span>${esc(nameOf(c))} <small>${LBL[st[c].p]}, ${ago(st[c].ts)}</small></button>`).join("")
+    `<button class="rc${sel===c?" sel":""}" type="button" data-code="${esc(c)}"><span class="dot" style="background:${COL[st[c].p]}"></span>${esc(nameOf(c))} <small>${LBL[st[c].p]}, ${ago(st[c].ts)}</small></button>`).join("")
     :`<div class="empty">За последние 15 минут новых тревог нет.</div>`;
   document.querySelectorAll("#recent .rc").forEach(b=>b.onclick=()=>selectRegion(b.dataset.code,true));
 
   if(sel){
     const e=live(sel)?st[sel]:null;
     $("info").innerHTML=`<div class="nm">${esc(nameOf(sel))}</div>`+
-      (e?`<div>${LBL[e.p]} · ${ago(e.ts)}</div><div style="color:var(--mut);font-size:13px;margin-top:4px">${esc(e.src)}: «${esc(e.text)}»</div>`
+      (e?`<div>${LBL[e.p]} · ${ago(e.ts)}</div><div style="color:var(--mut);font-size:13px;margin-top:4px">${esc(e.src||"")}: «${esc(e.text||"")}»</div>`
          :`<div style="color:var(--mut);font-size:13px">Активных угроз нет</div>`);
   }
 }
 
 async function load(){
   try{
-    const j=await (await fetch("state.json?t="+Date.now(),{cache:"no-store"})).json();
+    const r=await fetch("state.json?t="+Date.now(),{cache:"no-store"});
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    const j=await r.json();
     st=j.state||{};
-    if(j.updated)$("upd").textContent=`Данные из Telegram-каналов · обновлено ${ago(j.updated)} · угроза снимается после отбоя, без отбоя не дольше 12 ч`;
-  }catch(e){}
+    if(j.updated)lastUpd=j.updated;
+    loadErr=false;
+  }catch(e){
+    loadErr=true;
+  }
   render();
 }
-fetch("regions.geojson?t="+Date.now()).then(r=>r.json()).then(g=>{GEO=g;buildMap();load();setInterval(load,60000);setInterval(render,30000)});
+fetch("regions.geojson?t="+Date.now()).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(g=>{GEO=g;buildMap();load();setInterval(load,60000);setInterval(render,30000)}).catch(()=>{
+  $("upd").textContent="Не удалось загрузить карту регионов.";
+  $("info").textContent="Ошибка загрузки геометрии карты. Попробуйте обновить страницу.";
+});
 </script>
 </body>
 </html>
