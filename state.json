@@ -1,1 +1,1 @@
-{"updated": 1798358069371, "state": {}, "alerts": {}, "seen": {"radarrussiia": 104846, "kupolrussia": 171209, "locatorru": 100474}, "shots": {}}
+{"updated": 1798358205118, "state": {"ДНР": {"p": 2, "ts": 1798358119000.0, "src": "@kupolrussia", "text": "Нейтайлово · И далее на Невельское · Опасность по БПЛА · ДНР"}}, "alerts": {"ДНР": {"2": {"p": 2, "ts": 1798358119000.0, "src": "@kupolrussia", "text": "Нейтайлово · И далее на Невельское · Опасность по БПЛА · ДНР"}}}, "seen": {"radarrussiia": 104846, "kupolrussia": 171210, "locatorru": 100474}, "shots": {}}
